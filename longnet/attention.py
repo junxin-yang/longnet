@@ -247,12 +247,9 @@ class DilatedAttention(nn.Module):
         # [batch_size * num_segments, heads, max_sparse_len, max_sparse_len]
         attn_scores = torch.matmul(sparse_q, sparse_k.transpose(-2, -1)) * self.scale
         
-        mask = torch.ones(batch_size * num_segments, self.heads, max_sparse_len, max_sparse_len, device=device)
         for head_idx in range(self.heads):
             actual_len = len(sparse_indices_per_head[head_idx])
             if actual_len < max_sparse_len:
-                mask[:, head_idx, :, actual_len:] = 0
-                mask[:, head_idx, actual_len:, :] = 0
                 attn_scores[:, head_idx, :, actual_len:] = float('-inf')
                 attn_scores[:, head_idx, actual_len:, :] = float('-inf')
         
@@ -263,12 +260,12 @@ class DilatedAttention(nn.Module):
             attn_scores = attn_scores + rel_pos_bias
         
         if self.causal:
-            causal_mask = self.get_causal_mask(max_sparse_len, device)  # [max_sparse_len, max_sparse_len]
+            causal_mask = self.get_mask(max_sparse_len, device)  # [max_sparse_len, max_sparse_len]
             attn_scores = attn_scores.masked_fill(causal_mask.unsqueeze(0).unsqueeze(0), float("-inf"))
         
         # [todo]
-        lse = torch.logsumexp(attn_scores, dim=-1)  # [batch_size * num_segments, heads, max_sparse_len]
-        lse = lse.to(torch.float32) if lse.dtype == torch.float16 else lse
+        # lse = torch.logsumexp(attn_scores, dim=-1)  # [batch_size * num_segments, heads, max_sparse_len]
+        # lse = lse.to(torch.float32) if lse.dtype == torch.float16 else lse
         
         attn_weights = F.softmax(attn_scores, dim=-1)
         attn_probs = self.dropout(attn_weights)

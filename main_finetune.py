@@ -228,56 +228,56 @@ def main(args, ds_init):
 
     model.to(args.device)
 
-    model_without_ddp = model   # 保存一个“未被 DDP（DistributedDataParallel）封装的模型引用”，方便后续在分布式训练和单卡训练下统一处理模型参数、保存和加载
-    n_parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)    # 计算模型的可训练参数总量（即 requires_grad=True 的参数数量之和）
+    model_without_ddp = model
+    n_parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
 
     print("Model = %s" % str(model_without_ddp))
     print('number of params:', n_parameters)
 
     if args.seq_parallel:
-        total_batch_size = args.batch_size * args.update_freq   # 每个 GPU（卡）的实际 batch size（累积 batch size）
-        num_training_steps_per_epoch = len(data_loader_train) // args.update_freq   # 每个 epoch 实际的参数更新步数。len(data_loader_train)：训练集一共多少个 batch，args.update_freq：梯度累积步数（即每 update_freq 个 batch 才更新一次参数）
-        if args.update_freq > 1 and len(data_loader_train) % args.update_freq != 0: # 如果不能整除，则最后还会有一次不满 update_freq 的参数更新
+        total_batch_size = args.batch_size * args.update_freq
+        num_training_steps_per_epoch = len(data_loader_train) // args.update_freq
+        if args.update_freq > 1 and len(data_loader_train) % args.update_freq != 0:
             num_training_steps_per_epoch += 1
     else:
-        total_batch_size = args.batch_size * args.update_freq * utils.get_world_size()  # 总 batch size = 每卡 batch size × 梯度累计步数 × 总卡数，utils.get_world_size()：分布式训练时的总进程数（即总 GPU 数）
-        num_training_steps_per_epoch = len(data_loader_train)   # 每个 epoch 实际的参数更新步数。len(data_loader_train)：训练集一共多少个 batch
+        total_batch_size = args.batch_size * args.update_freq * utils.get_world_size()
+        num_training_steps_per_epoch = len(data_loader_train)
     print("LR = %.8f" % args.lr)
     print("Batch size = %d" % total_batch_size)
     print("Update frequent = %d" % args.update_freq)
     print("Number of training examples = %d" % len(data_loader_train.dataset))
     print("Number of training training per epoch = %d" % num_training_steps_per_epoch)
 
-    num_layers = model_without_ddp.get_num_layers() # 获取模型的总层数，用于后续的分层学习率设置
-    if args.layer_decay < 1.0:  # 模型不同层使用不同的学习率，越靠近输入的层学习率越小，越靠近输出的层学习率越大
-        lrs = list(args.layer_decay ** (num_layers + 1 - i) for i in range(num_layers + 2)) # 生成一个列表，表示每一层的学习率缩放因子。层数越大（越靠近输出），缩放因子越大，学习率越大。
-        assigner = LayerDecayValueAssigner(lrs) # 创建一个分层学习率分配器，用于后续给每一层分配不同的学习率
+    num_layers = model_without_ddp.get_num_layers()
+    if args.layer_decay < 1.0:
+        lrs = list(args.layer_decay ** (num_layers + 1 - i) for i in range(num_layers + 2))
+        assigner = LayerDecayValueAssigner(lrs)
     else:
         assigner = None
 
     if assigner is not None:
-        print("Assigned values = %s" % str(assigner.values))    # 如果启用了 assigner，会打印每一层分配到的学习率缩放因子
+        print("Assigned values = %s" % str(assigner.values))
 
-    skip_weight_decay_list = model.no_weight_decay()    # 获取模型中不需要进行权重衰减（weight decay）的参数列表，通常包括 LayerNorm 层、偏置参数等
+    skip_weight_decay_list = model.no_weight_decay()
 
-    if args.distributed:    # 判断当前是否处于分布式训练模式
-        torch.distributed.barrier() # 在分布式训练中，确保所有进程在此处同步，等待所有进程都到达此点后再继续执行，防止某些进程过快或过慢导致不同步的问题
-    if args.enable_deepspeed:   # 判断是否启用 DeepSpeed（高效大模型训练库）
-        loss_scaler = None  # DeepSpeed 内部会自动处理混合精度和梯度缩放，不需要手动设置 loss_scaler，后面在训练的过程中通过loss_scaler即可判断这里面是否使用了DeepSpeed
+    if args.distributed:
+        torch.distributed.barrier()
+    if args.enable_deepspeed:
+        loss_scaler = None
         optimizer_params = get_parameter_groups(
             model, args.weight_decay, skip_weight_decay_list,
             assigner.get_layer_id if assigner is not None else None,
-            assigner.get_scale if assigner is not None else None)   # 根据模型结构、权重衰减、分层学习率等，生成优化器参数组（支持不同层不同学习率、跳过某些参数的 weight decay）
+            assigner.get_scale if assigner is not None else None)   
         model, optimizer, _, _ = ds_init(
             args=args, model=model, model_parameters=optimizer_params,
             dist_init_required=not args.distributed,
-        )   # 使用 DeepSpeed 初始化模型和优化器，传入模型参数组，返回封装后的 DeepSpeed 模型和优化器
+        )
 
         print("model.gradient_accumulation_steps() = %d" % model.gradient_accumulation_steps())
         assert model.gradient_accumulation_steps() == args.update_freq
     else:
         if args.distributed:
-            model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[args.gpu], find_unused_parameters=False)    # 将模型封装为分布式数据并行（DDP）模型，并加载到指定的 GPU 上，device_ids=[args.gpu]：指定当前进程使用哪一张 GPU（通常每个进程对应一张 GPU）
+            model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[args.gpu], find_unused_parameters=False)
             model._set_static_graph()
             model_without_ddp = model.module
             print("Using DistributedDataParallel with %d GPUs" % torch.distributed.get_world_size())
@@ -286,23 +286,22 @@ def main(args, ds_init):
             args, model_without_ddp, skip_list=skip_weight_decay_list,
             get_num_layer=assigner.get_layer_id if assigner is not None else None, 
             get_layer_scale=assigner.get_scale if assigner is not None else None)
-        loss_scaler = NativeScaler()    # 初始化混合精度训练的损失缩放器，用于防止在 float16（半精度）训练时梯度下溢，提高训练稳定性和效率
+        loss_scaler = NativeScaler()
 
     lr_schedule_values = utils.cosine_scheduler(
         args.lr, args.min_lr, args.epochs, num_training_steps_per_epoch,
         start_warmup_value=args.warmup_lr, warmup_epochs=args.warmup_epochs, warmup_steps=args.warmup_steps,
-    )   # 学习率调度表，采用的是余弦退火调度策略，并支持预热，会生成一个长度为总训练步数（epochs × steps_per_epoch）的学习率列表，每一步训练都能查到当前应该用的学习率
-
+    )
     utils.auto_load_model(
         args=args, model=model, model_without_ddp=model_without_ddp,
-        optimizer=optimizer, loss_scaler=loss_scaler)  # 自动判断是否需要从已有的 checkpoint 文件中恢复模型参数、优化器状态、混合精度缩放器状态、EMA模型状态等。支持单卡和分布式（DDP）场景
+        optimizer=optimizer, loss_scaler=loss_scaler)
 
     task_handler = get_handler(args)
 
     if args.eval:
         data_loader_test = create_downstream_dataset(args, is_eval=True)
         if args.task in ['camelyon16_binary', 'camelyon16_multiclass', 'tcga_brca_binary', 'tcga_nsclc_binary']:
-            ext_test_stats, task_key = evaluate(data_loader_test, model, device, task_handler)  # 评估函数，返回一个字典，包含各种评估指标（如准确率、AUC等），以及一个字符串，表示主要评估指标的键名
+            ext_test_stats, task_key = evaluate(data_loader_test, model, device, task_handler)
             print(f"Accuracy of the network on the {len(data_loader_test.dataset)} test images: {ext_test_stats[task_key]:.3f}%")
             exit(0)
         else:
@@ -315,7 +314,7 @@ def main(args, ds_init):
     for epoch in range(args.start_epoch, args.epochs):
         os.environ['cur_epoch'] = str(epoch)
         if args.distributed and not args.seq_parallel:
-            data_loader_train.sampler.set_epoch(epoch)  # 在分布式数据并行训练（DDP）且未启用序列并行时，为每个 epoch 设置数据采样的随机种子
+            data_loader_train.sampler.set_epoch(epoch)
         if log_writer is not None:
             log_writer.set_step(epoch * num_training_steps_per_epoch * args.update_freq)
         train_stats = train_one_epoch(
@@ -324,17 +323,17 @@ def main(args, ds_init):
             args.clip_grad, args.update_freq, log_writer
         )
         # if args.output_dir and args.save_ckpt and (not utils.is_dist_avail_and_initialized() or utils.is_main_process()):
-        #     if (epoch + 1) % args.save_ckpt_freq == 0 or epoch + 1 == args.epochs:  # 每隔 save_ckpt_freq 轮保存一次模型，或者在最后一轮也保存一次
+        #     if (epoch + 1) % args.save_ckpt_freq == 0 or epoch + 1 == args.epochs:
         #         utils.save_model(
         #             args=args, model=model, model_without_ddp=model_without_ddp, optimizer=optimizer,
-        #             loss_scaler=loss_scaler, epoch=epoch, model_ema=model_ema)  # 保存模型函数，保存当前模型参数、优化器状态、混合精度缩放器状态、EMA模型状态等到指定路径，文件名包含当前 epoch 号
+        #             loss_scaler=loss_scaler, epoch=epoch, model_ema=model_ema)
 
         if data_loader_val is not None:
-            val_stats, task_key = evaluate(data_loader_val, model, device, task_handler)    # 评估函数，返回一个字典，包含各种评估指标（如准确率、AUC等），以及一个字符串，表示主要评估指标的键名
+            val_stats, task_key = evaluate(data_loader_val, model, device, task_handler)
 
             print(f"Performance of the network on the {len(data_loader_val.dataset)} val images: {val_stats[task_key]:.1f}")
-            if max_accuracy < val_stats[task_key]:  # 如果当前评估指标优于历史最高，则更新最高记录，并保存当前模型为“最佳模型”
-                max_accuracy = val_stats[task_key]  # 更新最高准确率
+            if max_accuracy < val_stats[task_key]:
+                max_accuracy = val_stats[task_key]
                 if args.output_dir and args.save_ckpt and not args.eval:
                     utils.save_model(
                         args=args, model=model, model_without_ddp=model_without_ddp, optimizer=optimizer,
@@ -342,7 +341,7 @@ def main(args, ds_init):
 
             print(f'Max performance: {max_accuracy:.5f}')
             if log_writer is not None:
-                log_writer.update(acc=val_stats[task_key], head="perf", step=epoch) # 记录当前 epoch 的评估指标到 TensorBoard
+                log_writer.update(acc=val_stats[task_key], head="perf", step=epoch)
                 for k, v in val_stats.items():
                     if k.startswith("acc_cls_"):
                         log_writer.update(**{k: v}, head="perf", step=epoch)
@@ -350,11 +349,11 @@ def main(args, ds_init):
             log_stats = {**{f'train_{k}': v for k, v in train_stats.items()},
                         **{f'val_{k}': v for k, v in val_stats.items()},
                         'epoch': epoch,
-                        'n_parameters': n_parameters}   # 记录训练和评估的统计指标，以及当前 epoch 号和模型参数量，方便后续分析和可视化
+                        'n_parameters': n_parameters}
         else:
             log_stats = {**{f'train_{k}': v for k, v in train_stats.items()},
                          'epoch': epoch,
-                         'n_parameters': n_parameters}  # 如果没有验证集，则只记录训练统计指标
+                         'n_parameters': n_parameters}
 
         if args.output_dir and (not utils.is_dist_avail_and_initialized() or utils.is_main_process()): # 只有主进程负责保存日志，避免多进程重复写文件
             # if log_writer is not None:
@@ -369,7 +368,7 @@ def main(args, ds_init):
     args.eval = True
     utils.auto_load_model(
             args=args, model=model, model_without_ddp=model_without_ddp,
-            optimizer=optimizer, loss_scaler=loss_scaler)  # 自动判断是否需要从已有的 checkpoint 文件中恢复模型参数、优化器状态、混合精度缩放器状态、EMA模型状态等。支持单卡和分布式（DDP）场景
+            optimizer=optimizer, loss_scaler=loss_scaler)
 
     data_loader_test = create_downstream_dataset(args, is_eval=True)
     if args.task in ['camelyon16_binary', 'camelyon16_multiclass', 'tcga_brca_binary', 'tcga_nsclc_binary', 'imp_crc_multiclass']:
@@ -379,7 +378,7 @@ def main(args, ds_init):
             f.write(json.dumps(ext_test_stats) + "\n")
 
 if __name__ == '__main__':
-    opts, ds_init = get_args()  # 获取命令行参数和 DeepSpeed 初始化函数
+    opts, ds_init = get_args()
     if opts.output_dir:
-        Path(opts.output_dir).mkdir(parents=True, exist_ok=True)    # 创建输出目录（如果不存在）
+        Path(opts.output_dir).mkdir(parents=True, exist_ok=True)
     main(opts, ds_init)

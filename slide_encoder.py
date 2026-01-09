@@ -159,7 +159,6 @@ class slide_encoder(nn.Module):
         )
             
         self.norm = norm_layer(embed_dim)
-
         self.initialize_vit_weights()
 
     def initialize_vit_weights(self):
@@ -172,18 +171,16 @@ class slide_encoder(nn.Module):
             torch.nn.init.xavier_uniform_(m.weight)
             if isinstance(m, nn.Linear) and m.bias is not None:
                 nn.init.constant_(m.bias, 0)
-        elif isinstance(m, nn.LayerNorm):   # 如果模块 m 是 nn.LayerNorm 类型，就把它的偏置参数 bias 初始化为 0，把它的权重参数 weight 初始化为 1.0。
+        elif isinstance(m, nn.LayerNorm):
             nn.init.constant_(m.bias, 0)
             nn.init.constant_(m.weight, 1.0)
 
-
-    def prepare_tokens(self, x, coord=None):    # 将原始图片转为 patch tokens，并加上位置编码
-        x = self.patch_embed(x)  # patch linear embedding
+    def prepare_tokens(self, x):
+        x = self.patch_embed(x)
         if not utils.is_dist_avail_and_initialized() or utils.is_main_process():
-            cls_tokens = self.cls_token.expand(x.shape[0], -1, -1)   # 扩展 batch 维度，保持和输入 x 一致，cls_token原来是 (1, 1, D)，扩展后变成 (N, 1, D)，-1 表示该维度保持不变
+            cls_tokens = self.cls_token.expand(x.shape[0], -1, -1)
             x = torch.cat((cls_tokens, x), dim=1)
         return self.pos_drop(x)
-
 
     def forward(self, x):
         x = self.prepare_tokens(x)

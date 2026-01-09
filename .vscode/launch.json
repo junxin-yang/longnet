@@ -26,6 +26,10 @@
                 "${workspaceFolder}/result/test/log",
                 "--encoder_layers",
                 "1",
+                "--segment_length",
+                "1024",
+                "--dilated_ratio",
+                "2",
                 "--batch_size",
                 "1",
                 "--epochs",
@@ -50,10 +54,6 @@
                 "1",
                 "--mlp_ratio",
                 "4.0",
-                "--segment_length",
-                "1024",
-                "--dilated_ratio",
-                "2",
                 "--num_classes",
                 "2",
                 "--use_head_offsets",
@@ -63,7 +63,7 @@
             "env": {
                 "PYTHONPATH": "${workspaceFolder}",
                 "CUDA_VISIBLE_DEVICES": "0", // 明确指定使用的GPU
-                "OMP_NUM_THREADS": "0", // 避免系统过载，提升性能[5](@ref)
+                "OMP_NUM_THREADS": "1", // 避免系统过载，提升性能[5](@ref)
                 "MASTER_PORT": "29500", // 与args中的端口保持一致
                 "PYTORCH_CUDA_ALLOC_CONF": "max_split_size_mb:64",
             },
